@@ -5,20 +5,24 @@ import request from "supertest";
 
 let capturedSessionPayload = null;
 
+process.env.JWT_SECRET = process.env.JWT_SECRET || "test_jwt_secret";
+
+class MockStripe {
+  constructor() {
+    this.checkout = {
+      sessions: {
+        create: async (payload) => {
+          capturedSessionPayload = payload;
+          return { url: "https://stripe.com" };
+        },
+      },
+    };
+  }
+}
+
 mock.module("stripe", {
   exports: {
-    default: class MockStripe {
-      constructor() {
-        this.checkout = {
-          sessions: {
-            create: async (payload) => {
-              capturedSessionPayload = payload;
-              return { url: "https://stripe.com" };
-            },
-          },
-        };
-      }
-    },
+    default: MockStripe,
   },
 });
 

@@ -5,7 +5,8 @@ import request from "supertest";
 import app from "../index.js";
 
 describe("Authentication & RBAC Authorization Unit Tests", () => {
-  const secret = process.env.JWT_SECRET || "test_jwt_secret";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "test_jwt_secret";
+  const secret = process.env.JWT_SECRET;
 
   it("1. Should reject protected route without Authorization header (401)", async () => {
     const res = await request(app).get("/api/users");
