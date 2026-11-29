@@ -4,6 +4,7 @@ import appError from "../utils/appError.js";
 import { asyncWrapper } from "../middlewares/asyncWrapper.js";
 import bcrypt from "bcryptjs";
 import { generateJWT } from "../utils/generateJWT.js";
+import { uploadAvatarToCloudinary } from "../utils/cloudinary.js";
 
 const getAllUsers = asyncWrapper(async (req, res) => {
   const limit = +req.query.limit || 10;
@@ -50,6 +51,12 @@ const register = asyncWrapper(async (req, res, next) => {
     const error = appError.create("User already exists", 400, FAIL);
     return next(error);
   }
+
+  let avatarUrl;
+  if (req.file) {
+    avatarUrl = await uploadAvatarToCloudinary(req.file.buffer);
+  }
+
   const hashedPassword = await bcrypt.hash(password, 10);
   const newUser = new User({
     firstName,
@@ -57,8 +64,9 @@ const register = asyncWrapper(async (req, res, next) => {
     email,
     password: hashedPassword,
     role,
-    avatar: req.file ? req.file.filename : undefined,
+    avatar: avatarUrl || undefined,
   });
+
   const token = await generateJWT({
     id: newUser._id,
     firstName: newUser.firstName,
@@ -71,6 +79,49 @@ const register = asyncWrapper(async (req, res, next) => {
   await newUser.save();
 
   return res.status(201).json({ status: SUCCESS, data: { user: newUser } });
+});
+
+const updateProfile = asyncWrapper(async (req, res, next) => {
+  const user = await User.findById(req.user.id);
+  if (!user) {
+    return next(appError.create("User not found", 404, FAIL));
+  }
+
+  if (req.body.firstName) user.firstName = req.body.firstName;
+  if (req.body.lastName) user.lastName = req.body.lastName;
+  if (req.body.password) {
+    user.password = await bcrypt.hash(req.body.password, 10);
+  }
+
+  if (req.file) {
+    user.avatar = await uploadAvatarToCloudinary(req.file.buffer);
+  }
+
+  const token = await generateJWT({
+    id: user._id,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    role: user.role,
+    avatar: user.avatar,
+  });
+  user.token = token;
+  await user.save();
+
+  return res.json({
+    status: SUCCESS,
+    data: {
+      token,
+      user: {
+        id: user._id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        role: user.role,
+        avatar: user.avatar,
+      },
+    },
+  });
 });
 
 const PROTECTED_ADMIN_EMAIL = "admin@gmail.com";
@@ -127,6 +178,7 @@ export default {
   getAllUsers,
   login,
   register,
+  updateProfile,
   updateUserRole,
   deleteUser,
 };

@@ -6,28 +6,17 @@ import userRoles from "../utils/userRoles.js";
 import multer from "multer";
 import appError from "../utils/appError.js";
 
-const diskStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, "uploads/");
-  },
-  filename: (req, file, cb) => {
-    cb(
-      null,
-      Date.now() + "-" + file.originalname + "." + file.mimetype.split("/")[1],
-    );
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // حد أقصى 5 ميجابايت
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) {
+      cb(null, true);
+    } else {
+      cb(appError.create("Only image files are allowed!", 400), false);
+    }
   },
 });
-
-const fileFilter = (req, file, cb) => {
-  const imageType = file.mimetype.split("/")[0];
-  if (imageType === "image") {
-    return cb(null, true);
-  } else {
-    return cb(appError.create("Only image files are allowed!", 400), false);
-  }
-};
-
-const upload = multer({ storage: diskStorage, fileFilter: fileFilter });
 
 const usersRouter = express.Router();
 
@@ -54,6 +43,37 @@ usersRouter
     allowedTo(userRoles.ADMIN, userRoles.MANAGER),
     usersControllers.getAllUsers,
   );
+
+/**
+ * @swagger
+ * /api/users/profile:
+ *   patch:
+ *     summary: Update authenticated user's profile and Cloudinary avatar
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               firstName:
+ *                 type: string
+ *               lastName:
+ *                 type: string
+ *               password:
+ *                 type: string
+ *               avatar:
+ *                 type: string
+ *                 format: binary
+ *     responses:
+ *       200:
+ *         description: Profile updated successfully
+ */
+usersRouter
+  .route("/profile")
+  .patch(verifyToken, upload.single("avatar"), usersControllers.updateProfile);
 
 /**
  * @swagger
@@ -118,7 +138,7 @@ usersRouter
  * @swagger
  * /api/users/register:
  *   post:
- *     summary: Register a new user with optional avatar upload
+ *     summary: Register a new user with optional Cloudinary avatar upload
  *     tags: [Users]
  *     requestBody:
  *       required: true
