@@ -5,7 +5,6 @@ import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import path from "path";
-import swaggerUi from "swagger-ui-express";
 import swaggerSpec from "./config/swagger.js";
 
 import coursesRouter from "./routes/courses.route.js";
@@ -17,17 +16,17 @@ import {
   startOrderCleanupJob,
   runOrderCleanup,
 } from "./jobs/orderCleanupJob.js";
-import CronLog from "./models/cronLog.model.js";
-import WebhookEvent from "./models/webhook.model.js";
 import { verifyToken } from "./middlewares/verifyToken.js";
 import allowedTo from "./middlewares/allowedTo.js";
 import userRoles from "./utils/userRoles.js";
+import CronLog from "./models/cronLog.model.js";
+import WebhookEvent from "./models/webhook.model.js";
 
 dotenv.config();
 
 const app = express();
 
-// 1. Trust Proxy & CORS First (مهم جداً لـ Vercel والفرونت إند)
+// 1. Trust Proxy & CORS First (Essential for Vercel Serverless)
 app.set("trust proxy", 1);
 app.use(
   cors({
@@ -37,7 +36,7 @@ app.use(
   }),
 );
 
-// 2. Helmet بدون حظر الموارد الخارجية أو سكربتات Swagger CDN
+// 2. Security Headers (Allow CDN assets for Swagger UI & cross-origin images)
 app.use(
   helmet({
     contentSecurityPolicy: false,
@@ -48,7 +47,40 @@ app.use(
 app.use(express.json());
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
-// Rate Limiter لحماية تسجيل الدخول من التكرار المفرط
+// 3. Cached MongoDB Connection Middleware for Serverless Cold Starts
+let isConnected = false;
+const connectDB = async () => {
+  if (isConnected && mongoose.connection.readyState === 1) return;
+  if (!process.env.MONGO_URI) return;
+
+  await mongoose.connect(process.env.MONGO_URI, {
+    serverSelectionTimeoutMS: 5000,
+  });
+  isConnected = true;
+};
+
+app.use(async (req, res, next) => {
+  if (
+    process.env.NODE_ENV === "test" ||
+    req.path === "/api-docs" ||
+    req.path === "/api-docs.json"
+  ) {
+    return next();
+  }
+
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error("MongoDB connection error:", err.message);
+    return res.status(503).json({
+      status: "ERROR",
+      message: "Database connection unavailable, please retry.",
+    });
+  }
+});
+
+// 4. Rate Limiter for Login Route (Skipped in test environment)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 15,
@@ -60,7 +92,7 @@ const authLimiter = rateLimit({
 });
 app.use("/api/users/login", authLimiter);
 
-// 2. Health Check Endpoint
+// 5. Health Check Endpoint
 /**
  * @swagger
  * /api/health:
@@ -81,19 +113,41 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// 3. System Observability Routes (Cron Job & Webhook Logs)
-/**
- * @swagger
- * /api/system/cron-logs:
- *   get:
- *     summary: Get recent Cron Job execution logs and Webhook events (ADMIN / MANAGER)
- *     tags: [System]
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200:
- *         description: Execution logs fetched successfully
- */
+// 6. Swagger Interactive Documentation (CDN-backed for Vercel Serverless)
+app.get("/api-docs.json", (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  res.send(swaggerSpec);
+});
+
+app.get("/api-docs", (req, res) => {
+  res.setHeader("Content-Type", "text/html");
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>E-Commerce & Course Management API Docs</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.11.0/swagger-ui.min.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.11.0/swagger-ui-bundle.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.11.0/swagger-ui-standalone-preset.min.js"></script>
+  <script>
+    window.onload = () => {
+      SwaggerUIBundle({
+        url: "/api-docs.json",
+        dom_id: "#swagger-ui",
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        layout: "BaseLayout"
+      });
+    };
+  </script>
+</body>
+</html>`);
+});
+
+// 7. System Observability & Cron Job Management Endpoints
 app.get(
   "/api/system/cron-logs",
   verifyToken,
@@ -101,55 +155,31 @@ app.get(
   async (req, res, next) => {
     try {
       const logs = await CronLog.find().sort({ createdAt: -1 }).limit(20);
-      const webhookEvents = await WebhookEvent.find()
+      const webhooks = await WebhookEvent.find()
         .sort({ createdAt: -1 })
-        .limit(15);
-      res.json({ status: "success", data: { logs, webhookEvents } });
+        .limit(20);
+      res.json({ status: "success", data: { logs, webhooks } });
     } catch (err) {
       next(err);
     }
   },
 );
 
-/**
- * @swagger
- * /api/system/cron-logs/run-now:
- *   post:
- *     summary: Manually trigger the expired order cleanup Cron Job (ADMIN only)
- *     tags: [System]
- *     security:
- *       - bearerAuth: []
- *     responses:
- *       200:
- *         description: Cron job executed manually
- */
 app.post(
   "/api/system/cron-logs/run-now",
   verifyToken,
   allowedTo(userRoles.ADMIN),
   async (req, res, next) => {
     try {
-      const result = await runOrderCleanup("MANUAL");
-      res.json({ status: "success", data: { log: result } });
+      const log = await runOrderCleanup("MANUAL");
+      res.json({ status: "success", data: { log } });
     } catch (err) {
       next(err);
     }
   },
 );
 
-// 4. Swagger Interactive Documentation
-const swaggerUiOptions = {
-  customCssUrl: "https://cloudflare.com",
-  customJs: ["https://cloudflare.com", "https://cloudflare.com"],
-};
-
-app.use(
-  "/api-docs",
-  swaggerUi.serve,
-  swaggerUi.setup(swaggerSpec, swaggerUiOptions),
-);
-
-// 5. External Webhooks (EasyPost Live Tracker & HMAC-Signed Carrier Webhooks)
+// 8. External Webhooks (EasyPost & HMAC-Signed Carrier Webhooks)
 /**
  * @swagger
  * /api/webhooks/shipping:
@@ -162,7 +192,7 @@ app.use(
  *         required: false
  *         schema:
  *           type: string
- *         description: HMAC-SHA256 hex digest of the JSON payload
+ *         description: HMAC-SHA256 hex digest of the JSON payload (for custom carrier webhooks)
  *     requestBody:
  *       required: true
  *       content:
@@ -178,13 +208,13 @@ app.use(
  *                 example: 665f1a2b3c4d5e6f7a8b9c0d
  *               trackingNumber:
  *                 type: string
- *                 example: EZ1000000001
+ *                 example: EZ2000000002
  *               status:
  *                 type: string
  *                 enum: [Shipped, Delivered, Cancelled]
  *               note:
  *                 type: string
- *                 example: Package delivered by carrier
+ *                 example: Package arrived at distribution hub
  *     responses:
  *       200:
  *         description: Webhook processed or already handled (idempotent)
@@ -193,13 +223,13 @@ app.use(
  */
 app.post("/api/webhooks/shipping", handleShippingWebhook);
 
-// 6. Application API Routes
+// 9. Application API Routes
 app.use("/api/courses", coursesRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/orders", ordersRouter);
 
-// 7. 404 Not Found Handler
+// 10. 404 Not Found Handler
 app.all("{*splat}", (req, res, next) => {
   return res.status(404).json({
     status: "ERROR",
@@ -209,7 +239,7 @@ app.all("{*splat}", (req, res, next) => {
   });
 });
 
-// 8. Global Error Handler
+// 11. Global Error Handler
 app.use((err, req, res, next) => {
   res.status(err.statusCode || 500).json({
     status: err.statusText || "ERROR",
@@ -219,24 +249,20 @@ app.use((err, req, res, next) => {
   });
 });
 
-// 9. Database Connection, Cron Job & Server Startup
-if (process.env.NODE_ENV !== "test") {
-  mongoose
-    .connect(process.env.MONGO_URI)
+// 12. Local Development Startup & Scheduled Cron Job
+if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
+  connectDB()
     .then(() => {
       console.log("Mongo db server started");
       startOrderCleanupJob();
+      const port = process.env.PORT || 4000;
+      app.listen(port, () => {
+        console.log(`listening on port : ${port}`);
+      });
     })
     .catch((err) => {
-      console.error("MongoDB connection error:", err.message);
+      console.error("Startup error:", err.message);
     });
-}
-
-if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
-  const port = process.env.PORT || 4000;
-  app.listen(port, () => {
-    console.log(`listening on port : ${port}`);
-  });
 }
 
 export default app;
