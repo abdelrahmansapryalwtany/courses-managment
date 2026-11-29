@@ -27,9 +27,24 @@ dotenv.config();
 
 const app = express();
 
-// 1. Security & Core Middlewares
-app.use(helmet());
-app.use(cors());
+// 1. Trust Proxy & CORS First (مهم جداً لـ Vercel والفرونت إند)
+app.set("trust proxy", 1);
+app.use(
+  cors({
+    origin: "*",
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-shipping-signature"],
+  }),
+);
+
+// 2. Helmet بدون حظر الموارد الخارجية أو سكربتات Swagger CDN
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: false,
+  }),
+);
+
 app.use(express.json());
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
 
@@ -123,7 +138,16 @@ app.post(
 );
 
 // 4. Swagger Interactive Documentation
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+const swaggerUiOptions = {
+  customCssUrl: "https://cloudflare.com",
+  customJs: ["https://cloudflare.com", "https://cloudflare.com"],
+};
+
+app.use(
+  "/api-docs",
+  swaggerUi.serve,
+  swaggerUi.setup(swaggerSpec, swaggerUiOptions),
+);
 
 // 5. External Webhooks (EasyPost Live Tracker & HMAC-Signed Carrier Webhooks)
 /**
