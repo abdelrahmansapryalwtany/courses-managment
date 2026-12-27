@@ -23,3 +23,19 @@ export const uploadAvatarToCloudinary = (fileBuffer) => {
     stream.end(fileBuffer);
   });
 };
+
+export const uploadCourseImageToCloudinary = (fileBuffer) => {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: "ecommerce_courses",
+        transformation: [{ width: 800, height: 500, crop: "fill" }],
+      },
+      (error, result) => {
+        if (error) return reject(error);
+        resolve(result.secure_url);
+      },
+    );
+    stream.end(fileBuffer);
+  });
+};

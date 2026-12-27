@@ -21,6 +21,7 @@ import allowedTo from "./middlewares/allowedTo.js";
 import userRoles from "./utils/userRoles.js";
 import CronLog from "./models/cronLog.model.js";
 import WebhookEvent from "./models/webhook.model.js";
+import examsRouter from "./routes/exams.route.js";
 
 dotenv.config();
 
@@ -228,6 +229,7 @@ app.use("/api/courses", coursesRouter);
 app.use("/api/users", usersRouter);
 app.use("/api/products", productsRouter);
 app.use("/api/orders", ordersRouter);
+app.use("/api/exams", examsRouter);
 
 // 10. 404 Not Found Handler
 app.all("{*splat}", (req, res, next) => {
