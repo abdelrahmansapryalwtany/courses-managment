@@ -1,32 +1,49 @@
+const MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+
 const callGeminiJson = async (prompt, temperature = 0.4) => {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error(
-      "GEMINI_API_KEY is not configured in environment variables",
-    );
+    throw new Error("GEMINI_API_KEY is missing in environment variables");
   }
 
-  const res = await fetch(`https://googleapis.com{apiKey}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+  let lastError = "Gemini AI request failed";
 
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error?.message || "Gemini AI request failed");
+  for (const model of MODELS) {
+    try {
+      const endpoint = `https://googleapis.com{model}:generateContent?key=${apiKey}`;
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        lastError = `[${model}] ${data.error?.message || res.statusText}`;
+        continue;
+      }
+
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        lastError = `[${model}] Empty response from Gemini AI`;
+        continue;
+      }
+
+      const cleanedText = rawText.replace(/```json|```/gi, "").trim();
+      return JSON.parse(cleanedText);
+    } catch (err) {
+      lastError = `[${model}] ${err.message}`;
+    }
   }
 
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) throw new Error("Empty response from Gemini AI");
-
-  return JSON.parse(rawText);
+  throw new Error(lastError);
 };
 
 // 1. توليد امتحان اختيار من متعدد من منهج الكورس
