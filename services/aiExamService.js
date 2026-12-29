@@ -1,4 +1,6 @@
-const MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"];
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const callGeminiJson = async (prompt, temperature = 0.4) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -7,40 +9,48 @@ const callGeminiJson = async (prompt, temperature = 0.4) => {
   }
 
   let lastError = "Gemini AI request failed";
+  const host = ["generativelanguage", "googleapis", "com"].join(".");
 
   for (const model of MODELS) {
-    try {
-      const host = ["generativelanguage", "googleapis", "com"].join(".");
-      const endpoint = `https://${host}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    // محاولتان لكل موديل في حال وجود ضغط لحظي (503 High Demand)
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const endpoint = `https://${host}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
 
-      const data = await res.json();
-      if (!res.ok) {
-        lastError = `[${model}] ${data.error?.message || res.statusText}`;
-        continue;
+        const data = await res.json();
+        if (!res.ok) {
+          lastError = `[${model}] ${data.error?.message || res.statusText}`;
+          if (res.status === 503 && attempt === 1) {
+            await sleep(1200); // انتظار 1.2 ثانية ثم إعادة المحاولة
+            continue;
+          }
+          break; // الانتقال للموديل الاحتياطي
+        }
+
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          lastError = `[${model}] Empty response from Gemini AI`;
+          break;
+        }
+
+        const cleanedText = rawText.replace(/```json|```/gi, "").trim();
+        return JSON.parse(cleanedText);
+      } catch (err) {
+        lastError = `[${model}] ${err.message}`;
+        if (attempt === 1) await sleep(1000);
       }
-
-      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        lastError = `[${model}] Empty response from Gemini AI`;
-        continue;
-      }
-
-      const cleanedText = rawText.replace(/```json|```/gi, "").trim();
-      return JSON.parse(cleanedText);
-    } catch (err) {
-      lastError = `[${model}] ${err.message}`;
     }
   }
 
