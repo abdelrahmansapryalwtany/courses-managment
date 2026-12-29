@@ -14,9 +14,8 @@ const getStandardBankExam = asyncWrapper(async (req, res, next) => {
   const course = await Course.findById(req.params.courseId);
   if (!course) return next(appError.create("Course not found", 404, FAIL));
 
-  const limit = Math.min(+req.query.limit || 10, 20);
+  const limit = Math.min(+req.query?.limit || 10, 20);
 
-  // سحب أسئلة عشوائية من نفس تخصص الكورس، وإن لم تكفِ نكمل من باقي البنك
   let questions = await Question.aggregate([
     { $match: { category: course.category } },
     { $sample: { size: limit } },
@@ -30,7 +29,6 @@ const getStandardBankExam = asyncWrapper(async (req, res, next) => {
     questions = [...questions, ...extra];
   }
 
-  // إخفاء الإجابة الصحيحة عن الواجهة قبل التسليم
   const sanitizedQuestions = questions.map((q) => ({
     _id: q._id,
     question: q.question,
@@ -53,7 +51,7 @@ const generateAiQuiz = asyncWrapper(async (req, res, next) => {
   const course = await Course.findById(req.params.courseId);
   if (!course) return next(appError.create("Course not found", 404, FAIL));
 
-  const count = Math.min(+req.body.count || 5, 10);
+  const count = Math.min(+req.body?.count || 5, 10);
   const questions = await generateCourseQuizWithAI(course, count);
 
   res.json({
@@ -72,8 +70,7 @@ const submitQuizResult = asyncWrapper(async (req, res, next) => {
   const course = await Course.findById(req.params.courseId);
   if (!course) return next(appError.create("Course not found", 404, FAIL));
 
-  const { examType, submissions } = req.body;
-  // submissions = [{ questionId?, question, options?, selectedOption, correctAnswer?, explanation? }]
+  const { examType, submissions } = req.body || {};
   if (!Array.isArray(submissions) || submissions.length === 0) {
     return next(appError.create("Submissions array is required", 400, FAIL));
   }
@@ -85,7 +82,6 @@ const submitQuizResult = asyncWrapper(async (req, res, next) => {
     let correctAnswer = item.correctAnswer;
     let explanation = item.explanation || "";
 
-    // إذا كان من بنك الأسئلة نجلب الإجابة الصحيحة من قاعدة البيانات للأمان
     if (examType === "STANDARD_BANK" && item.questionId) {
       const dbQuestion = await Question.findById(item.questionId);
       if (dbQuestion) {
@@ -134,10 +130,9 @@ const handleMicro1Interview = asyncWrapper(async (req, res, next) => {
   const course = await Course.findById(req.params.courseId);
   if (!course) return next(appError.create("Course not found", 404, FAIL));
 
-  const { history = [] } = req.body;
+  const { history = [] } = req.body || {};
   const aiTurn = await conductMicro1InterviewTurn(course, history);
 
-  // إذا اكتملت المقابلة نحفظ النتيجة في سجل الطالب
   if (aiTurn.completed) {
     const percentage = Math.min(Math.max(Number(aiTurn.score) || 0, 0), 100);
     const passed = percentage >= 70;
