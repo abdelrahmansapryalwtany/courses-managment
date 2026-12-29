@@ -10,11 +10,8 @@ const callGeminiJson = async (prompt, temperature = 0.4) => {
 
   for (const model of MODELS) {
     try {
-      const endpoint =
-        "https://googleapis.com" +
-        model +
-        ":generateContent?key=" +
-        encodeURIComponent(apiKey);
+      const host = ["generativelanguage", "googleapis", "com"].join(".");
+      const endpoint = `https://${host}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
       const res = await fetch(endpoint, {
         method: "POST",
